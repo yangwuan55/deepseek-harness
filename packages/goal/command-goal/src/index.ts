@@ -12,6 +12,7 @@ export const name = 'command-goal'
 export const inject = ['commands', 'goals']
 
 const USAGE = 'Usage: /goal [<objective>|clear|edit <objective>|pause|resume]'
+const GOAL_HELP = 'Run /goal to view available commands.'
 
 type GoalCommand =
   | { readonly kind: 'show' }
@@ -106,11 +107,47 @@ function missingGoal(action: string): CommandResult {
   }
 }
 
+function goalErrorSummary(command: GoalCommand, current: GoalView | undefined, error: GoalError): string {
+  switch (error.code) {
+    case 'GOAL_AGENT_NOT_LIVE':
+      return 'The goal command requires the live agent for this session.'
+    case 'GOAL_NOT_FOUND':
+      return 'No goal is currently set.'
+    case 'GOAL_ALREADY_EXISTS':
+      return 'A goal is already set. Use /goal edit <objective> to change it or /goal clear before replacing it.'
+    case 'GOAL_STALE_REVISION':
+      return 'Goal state changed before the command completed. Run /goal, then retry the command.'
+    case 'GOAL_INVALID_OBJECTIVE':
+      return 'Goal objective must be non-empty.'
+    case 'GOAL_INVALID_MAX_ROUNDS':
+      return 'Goal round limit must be a positive safe integer.'
+    case 'GOAL_INVALID_BLOCK_REASON':
+      return 'Goal blocker details are invalid.'
+    case 'GOAL_INVALID_EDIT':
+      return 'Goal editing requires a replacement objective.'
+    case 'GOAL_INVALID_TRANSITION':
+      if (command.kind === 'resume') {
+        if (current?.phase === 'complete') {
+          return 'Cannot resume a complete goal. Create a new goal with /goal <objective> or clear the current goal with /goal clear.'
+        }
+        if (current?.phase === 'active' && current.activation === 'armed') return 'Goal is already active and armed.'
+        if (current !== undefined && current.roundsStarted >= current.maxGoalRounds) {
+          return 'Goal has exhausted its configured round limit. Increase maxGoalRounds before resuming, or create a new goal.'
+        }
+      }
+      if (command.kind === 'pause' && current !== undefined && current.phase !== 'active') return 'Only active goals can be paused.'
+      return 'The goal command is not valid for the current state.'
+    default:
+      return 'The goal command is not valid for the current state.'
+  }
+}
+
 /** Execute one parsed human command through the domain that owns persistence. */
 function executeGoalCommand(ctx: Context, invocation: CommandInvocation): CommandResult {
   const command = parseGoalCommand(invocation.rawInput)
+  let current: GoalView | undefined
   try {
-    const current = ctx.goals.get(invocation.agent)
+    current = ctx.goals.get(invocation.agent)
     switch (command.kind) {
       case 'show':
         return current === undefined
@@ -152,7 +189,7 @@ function executeGoalCommand(ctx: Context, invocation: CommandInvocation): Comman
     if (error instanceof GoalError) {
       return {
         kind: 'error',
-        text: 'The goal command is not valid for the current state. Run /goal to view available commands.',
+        text: `${goalErrorSummary(command, current, error)}\n${GOAL_HELP}`,
       }
     }
     throw error

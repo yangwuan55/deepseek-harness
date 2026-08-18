@@ -4,6 +4,7 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import AgentRegistry, { Inbox } from '@deepseek-ai/dsh-agent'
 import type { Agent, AgentStatus } from '@deepseek-ai/dsh-agent'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import GoalService from '@deepseek-ai/dsh-goal'
 import type { GoalRef } from '@deepseek-ai/dsh-goal'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
@@ -82,6 +83,21 @@ async function run(test: Harness, suffix = ''): Promise<NonNullable<Awaited<Retu
 /** Current exact compare-and-set ref. */
 function ref(goal: NonNullable<ReturnType<GoalService['get']>>): GoalRef {
   return { id: goal.id, revision: goal.revision }
+}
+
+function nextTurn(session: Session): number {
+  return session.events.reduce((max, event) => event.type === 'turn/start' ? Math.max(max, event.data.turn) : max, 0) + 1
+}
+
+function appendRound(session: Session, ref: GoalRef, round: number): void {
+  const source = { kind: 'goal', goalId: ref.id, revision: ref.revision, round } as const
+  const turn = nextTurn(session)
+  session.append('turn/start', { turn })
+  session.append('user/message', createUserMessage({
+    content: [{ type: 'text', text: `round ${round}` }],
+    source,
+  }), { surfaceOp: 'append' })
+  session.append('turn/end', { turn, reason: { kind: 'completed' } })
 }
 
 describe('@deepseek-ai/dsh-command-goal registration', () => {
@@ -183,7 +199,7 @@ describe('/goal human command', () => {
     const redundantResume = await run(test, ' RESUME')
     expect(redundantResume).toEqual({
       kind: 'error',
-      text: 'The goal command is not valid for the current state. Run /goal to view available commands.',
+      text: 'Goal is already active and armed.\nRun /goal to view available commands.',
     })
     const paused = await run(test, ' PAUSE')
     expect(paused.kind).toBe('success')
@@ -195,6 +211,30 @@ describe('/goal human command', () => {
     expect(test.ctx.goals.get(test.agent)).toMatchObject({ phase: 'active', activation: 'armed' })
     await expect(run(test, ' clear')).resolves.toEqual({ kind: 'success', text: 'Goal cleared.' })
     expect(test.ctx.goals.get(test.agent)).toBeUndefined()
+  })
+
+  it('returns actionable resume errors for complete goals and exhausted round caps', async () => {
+    const complete = await harness()
+    await run(complete, ' done')
+    const current = complete.ctx.goals.get(complete.agent)
+    if (current === undefined) throw new Error('expected current goal')
+    complete.ctx.goals.complete(complete.agent, ref(current))
+    await expect(run(complete, ' resume')).resolves.toEqual({
+      kind: 'error',
+      text: 'Cannot resume a complete goal. Create a new goal with /goal <objective> or clear the current goal with /goal clear.\nRun /goal to view available commands.',
+    })
+
+    const exhausted = await harness()
+    let goal = exhausted.ctx.goals.create(exhausted.agent, { objective: 'bounded', maxGoalRounds: 1 })
+    appendRound(exhausted.session, goal, 1)
+    goal = exhausted.ctx.goals.block(exhausted.agent, goal, {
+      code: 'round-limit',
+      message: 'Goal round limit reached.',
+    })
+    await expect(run(exhausted, ' resume')).resolves.toEqual({
+      kind: 'error',
+      text: 'Goal has exhausted its configured round limit. Increase maxGoalRounds before resuming, or create a new goal.\nRun /goal to view available commands.',
+    })
   })
 
   it('shows every durable phase and distinguishes disarmed active state', async () => {
