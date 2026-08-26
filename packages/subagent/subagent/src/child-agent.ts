@@ -57,7 +57,7 @@ export function resolveChildDepth(parent: Agent, maxDepth: number | undefined): 
 }
 
 /**
- * Resolve the child's `AgentOptions`: the parent's provider/model/maxTokens
+ * Resolve the child's `AgentOptions`: the parent's provider/model/maxTokens/effort
  * route unless the request overrides it, stamped with the child's own
  * delegation depth.
  * @param parent - the delegating parent whose route the child inherits.
@@ -73,10 +73,12 @@ export function resolveChildAgentOptions(
   const parentProvider = parent.options.provider
   const parentModel = parent.options.model
   const parentMaxTokens = parent.options.maxTokens
+  const parentReasoningEffort = parent.options.reasoningEffort
   return {
     ...parentProvider !== undefined ? { provider: parentProvider } : {},
     ...parentModel !== undefined ? { model: parentModel } : {},
     ...parentMaxTokens !== undefined ? { maxTokens: parentMaxTokens } : {},
+    ...parentReasoningEffort !== undefined ? { reasoningEffort: parentReasoningEffort } : {},
     ...requested,
     subagentDepth: childDepth,
   }

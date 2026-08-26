@@ -220,14 +220,20 @@ function readResult(
   // The seam's canonical selection rule; a partial answer survives cancel and truncation.
   const output: ContentBlock[] = finalAssistantOutput(own) ?? []
   const recorded = toStopReason(lastEnd?.data.reason)
+  // Surface the child's terminal failure behind `stopReason: 'error'` so the
+  // delegating parent sees provider detail (HTTP status, endpoint message)
+  // instead of a bare stop-reason headline.
+  const diagnostic = lastEnd?.data.reason.kind === 'error'
+    ? lastEnd.data.reason.error.message
+    : undefined
   // Disposal can tear the owner down before the loop records its ordinary
   // `aborted` end, yielding `disposed` instead.
   const stopReason: SubagentStopReason = cancelled && recorded !== 'completed' ? 'aborted' : recorded
   if (structured !== undefined) {
     if (structured.captured !== undefined) {
-      return { output, structured: structured.captured.value, stopReason }
+      return { output, structured: structured.captured.value, stopReason, ...diagnostic !== undefined ? { diagnostic } : {} }
     }
-    if (stopReason === 'completed') return { output, stopReason: cancelled ? 'aborted' : 'error' }
+    if (stopReason === 'completed') return { output, stopReason: cancelled ? 'aborted' : 'error', ...diagnostic !== undefined ? { diagnostic } : {} }
   }
-  return { output, stopReason }
+  return { output, stopReason, ...diagnostic !== undefined ? { diagnostic } : {} }
 }
